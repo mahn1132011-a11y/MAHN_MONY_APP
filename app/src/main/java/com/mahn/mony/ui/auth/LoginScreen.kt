@@ -29,7 +29,9 @@ fun LoginScreen(viewModel: AuthViewModel, onLoginSuccess: () -> Unit, onCreateNe
     val accounts by viewModel.allAccounts.collectAsState()
     val lastSelectedId by viewModel.lastSelectedAccountId.collectAsState()
     val authState by viewModel.authState.collectAsState()
-    val selectedAccount = remember(accounts, lastSelectedId) { accounts.firstOrNull { it.accountId == lastSelectedId } ?: accounts.firstOrNull() }
+    val selectedAccount = remember(accounts, lastSelectedId) {
+        accounts.firstOrNull { it.accountId == lastSelectedId } ?: accounts.firstOrNull()
+    }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
@@ -116,9 +118,11 @@ fun LoginScreen(viewModel: AuthViewModel, onLoginSuccess: () -> Unit, onCreateNe
                         if (authState.isLoading) {
                             CircularProgressIndicator(color = palette.primary)
                         } else {
-                            GoldLuxuryButton("تسجيل الدخول", enabled = authState.lockoutSecondsRemaining == 0L) {
-                                viewModel.login(selectedAccount.accountId, password, onLoginSuccess)
-                            }
+                            GoldLuxuryButton(
+                                text = "تسجيل الدخول",
+                                onClick = { viewModel.login(selectedAccount.accountId, password, onLoginSuccess) },
+                                enabled = authState.lockoutSecondsRemaining == 0L
+                            )
                         }
                     }
                 }
