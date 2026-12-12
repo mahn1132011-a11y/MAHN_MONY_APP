@@ -1,23 +1,11 @@
 package com.mahn.mony.data.local.db.dao
 
-import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
-import androidx.room.Query
-import androidx.room.Transaction
-import androidx.room.Update
-import com.mahn.mony.data.local.db.entities.ActivityLogEntity
-import com.mahn.mony.data.local.db.entities.CategoryEntity
-import com.mahn.mony.data.local.db.entities.ExchangeRateSnapshotEntity
-import com.mahn.mony.data.local.db.entities.TransactionEntity
-import com.mahn.mony.data.local.db.entities.WalletEntity
-import com.mahn.mony.data.local.db.entities.WalletTransferEntity
+import androidx.room.*
+import com.mahn.mony.data.local.db.entities.*
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface FinanceDao {
-
-    // أسعار الصرف
     @Query("SELECT * FROM exchange_rate_snapshots WHERE accountId = :accountId ORDER BY effectiveAtEpochMs DESC LIMIT 1")
     fun observeLatestExchangeRate(accountId: String): Flow<ExchangeRateSnapshotEntity?>
 
@@ -30,7 +18,6 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExchangeRate(snapshot: ExchangeRateSnapshotEntity)
 
-    // المحافظ
     @Query("SELECT * FROM wallets WHERE accountId = :accountId AND isDeleted = 0 ORDER BY createdAtEpochMs ASC")
     fun observeWallets(accountId: String): Flow<List<WalletEntity>>
 
@@ -49,7 +36,6 @@ interface FinanceDao {
     @Query("UPDATE wallets SET isDeleted = 1, updatedAtEpochMs = :now WHERE walletId = :walletId AND accountId = :accountId")
     suspend fun softDeleteWallet(accountId: String, walletId: String, now: Long = System.currentTimeMillis())
 
-    // التصنيفات ومصادر الدخل
     @Query("SELECT * FROM categories WHERE accountId = :accountId AND isDeleted = 0 ORDER BY isDefault DESC, name ASC")
     fun observeCategories(accountId: String): Flow<List<CategoryEntity>>
 
@@ -62,13 +48,9 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: CategoryEntity)
 
-    @Update
-    suspend fun updateCategory(category: CategoryEntity)
-
     @Query("UPDATE categories SET isDeleted = 1, updatedAtEpochMs = :now WHERE categoryId = :categoryId AND accountId = :accountId")
     suspend fun softDeleteCategory(accountId: String, categoryId: String, now: Long = System.currentTimeMillis())
 
-    // المعاملات (الدخل والمصروفات)
     @Query("SELECT * FROM transactions WHERE accountId = :accountId AND isDeleted = 0 ORDER BY occurredAtEpochMs DESC")
     fun observeTransactions(accountId: String): Flow<List<TransactionEntity>>
 
@@ -84,7 +66,6 @@ interface FinanceDao {
     @Query("UPDATE transactions SET isDeleted = 1, updatedAtEpochMs = :now WHERE transactionId = :txId AND accountId = :accountId")
     suspend fun softDeleteTransaction(accountId: String, txId: String, now: Long = System.currentTimeMillis())
 
-    // التحويلات بين المحافظ
     @Query("SELECT * FROM wallet_transfers WHERE accountId = :accountId AND isDeleted = 0 ORDER BY occurredAtEpochMs DESC")
     fun observeTransfers(accountId: String): Flow<List<WalletTransferEntity>>
 
@@ -105,14 +86,35 @@ interface FinanceDao {
     }
 
     @Transaction
-    suspend fun updateTransactionAndAdjustWallets(
-        oldTx: TransactionEntity,
-        newTx: TransactionEntity,
-        log: ActivityLogEntity
-    ) {
+    suspend fun updateTransactionAndAdjustWallets(oldTx: TransactionEntity, newTx: TransactionEntity, log: ActivityLogEntity) {
         if (!oldTx.isScheduled && oldTx.isConfirmed) {
             val revertDelta = if (oldTx.flowType == "INCOME") -oldTx.amount else oldTx.amount
             adjustWalletBalance(oldTx.accountId, oldTx.walletId, revertDelta, newTx.updatedAtEpochMs)
         }
         updateTransaction(newTx)
-     
+        if (!newTx.isScheduled && newTx.isConfirmed) {
+            val applyDelta = if (newTx.flowType == "INCOME") newTx.amount else -newTx.amount
+            adjustWalletBalance(newTx.accountId, newTx.walletId, applyDelta, newTx.updatedAtEpochMs)
+        }
+        insertActivityLog(log)
+    }
+
+    @Transaction
+    suspend fun deleteTransactionAndRevertWallet(tx: TransactionEntity, log: ActivityLogEntity) {
+        val now = System.currentTimeMillis()
+        softDeleteTransaction(tx.accountId, tx.transactionId, now)
+        if (!tx.isScheduled && tx.isConfirmed) {
+            val revertDelta = if (tx.flowType == "INCOME") -tx.amount else tx.amount
+            adjustWalletBalance(tx.accountId, tx.walletId, revertDelta, now)
+        }
+        insertActivityLog(log)
+    }
+
+    @Transaction
+    suspend fun recordWalletTransfer(transfer: WalletTransferEntity, log: ActivityLogEntity) {
+        insertTransfer(transfer)
+        adjustWalletBalance(transfer.accountId, transfer.fromWalletId, -transfer.sentAmount, transfer.occurredAtEpochMs)
+        adjustWalletBalance(transfer.accountId, transfer.toWalletId, transfer.receivedAmount, transfer.occurredAtEpochMs)
+        insertActivityLog(log)
+    }
+}
