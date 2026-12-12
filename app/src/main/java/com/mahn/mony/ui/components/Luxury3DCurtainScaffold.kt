@@ -206,8 +206,7 @@ fun Luxury3DCurtainScaffold(
                     scaleX = scale
                     scaleY = scale
                     rotationY = 14f * progress
-                    cameraDistance = 16f * density
-                }
+                    cameraDistance = 16f * this.density
                 .shadow(if (progress > 0.02f) 28.dp else 0.dp, RoundedCornerShape(cornerRadius), ambientColor = palette.primary)
                 .clip(RoundedCornerShape(cornerRadius))
                 .then(
