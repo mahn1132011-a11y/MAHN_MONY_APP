@@ -1,0 +1,67 @@
+name: Build MAHN_MONY Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-phase-1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project from parts if needed
+        run: |
+          if [ ! -f "app/build.gradle.kts" ]; then
+            if [ -f "part1.sh" ] && [ -f "part2.sh" ] && [ -f "part3.sh" ]; then
+              bash part1.sh
+              bash part2.sh
+              bash part3.sh
+              git config user.name "MAHN_MONY Builder"
+              git config user.email "builder@users.noreply.github.com"
+              git add .
+              git commit -m "توليد ملفات المرحلة الأولى من MAHN_MONY" || true
+              git push || true
+            else
+              echo "يرجى التأكد من وجود part1.sh و part2.sh و part3.sh أولاً"
+              exit 1
+            fi
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 36
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Run Unit Tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAHN_MONY-Phase1-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
