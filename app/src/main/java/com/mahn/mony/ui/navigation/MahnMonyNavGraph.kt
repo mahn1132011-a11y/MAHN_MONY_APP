@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mahn.mony.core.config.AppMetadataConfig
 import com.mahn.mony.core.theme.LocalMahnPalette
@@ -23,8 +24,13 @@ import com.mahn.mony.ui.auth.AuthViewModel
 import com.mahn.mony.ui.auth.CreateAccountScreen
 import com.mahn.mony.ui.auth.LoginScreen
 import com.mahn.mony.ui.components.GoldLuxuryButton
+import com.mahn.mony.ui.components.Luxury3DCurtainScaffold
 import com.mahn.mony.ui.components.LuxuryCard
-import com.mahn.mony.ui.home.DashboardShellScreen
+import com.mahn.mony.ui.finance.ExchangeRatesAndCategoriesScreen
+import com.mahn.mony.ui.finance.FinanceViewModel
+import com.mahn.mony.ui.finance.TransactionsScreen
+import com.mahn.mony.ui.finance.WalletsScreen
+import com.mahn.mony.ui.home.LuxuryDashboardScreen
 import com.mahn.mony.ui.settings.AccountSettingsScreen
 import com.mahn.mony.ui.splash.CinematicSplashScreen
 
@@ -33,22 +39,60 @@ private object Routes {
     const val CREATE_ACCOUNT = "create_account"
     const val LOGIN = "login"
     const val DASHBOARD = "dashboard"
+    const val INCOME = "income"
+    const val EXPENSES = "expenses"
+    const val WALLETS = "wallets"
+    const val RATES = "rates"
     const val SETTINGS = "settings"
 }
 
 @Composable
-fun MahnMonyNavGraph(authViewModel: AuthViewModel = hiltViewModel()) {
+fun MahnMonyNavGraph(
+    authViewModel: AuthViewModel = hiltViewModel(),
+    financeViewModel: FinanceViewModel = hiltViewModel()
+) {
     val navController = rememberNavController()
     val allAccounts by authViewModel.allAccounts.collectAsState()
+    val activeAccount by authViewModel.activeAccount.collectAsState()
     val sessionLocked by authViewModel.sessionLocked.collectAsState()
     val autoLogoutTriggered by authViewModel.autoLogoutTriggered.collectAsState()
     val authState by authViewModel.authState.collectAsState()
     val palette = LocalMahnPalette.current
 
+    var curtainOpen by remember { mutableStateOf(false) }
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route ?: Routes.SPLASH
+
     LaunchedEffect(autoLogoutTriggered) {
         if (autoLogoutTriggered) {
+            curtainOpen = false
             authViewModel.logout { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
         }
+    }
+
+    val navigateWithinApp: (String) -> Unit = { target ->
+        if (target != currentRoute) {
+            navController.navigate(target) {
+                popUpTo(Routes.DASHBOARD) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    val wrapWith3DCurtain: @Composable (@Composable () -> Unit) -> Unit = { screenContent ->
+        Luxury3DCurtainScaffold(
+            isOpen = curtainOpen,
+            onOpenChange = { curtainOpen = it },
+            currentRoute = currentRoute,
+            account = activeAccount,
+            onNavigate = navigateWithinApp,
+            onLockNow = { authViewModel.lockNow() },
+            onLogout = {
+                authViewModel.logout { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
+            },
+            content = screenContent
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -77,18 +121,61 @@ fun MahnMonyNavGraph(authViewModel: AuthViewModel = hiltViewModel()) {
                 )
             }
             composable(Routes.DASHBOARD) {
-                DashboardShellScreen(
-                    viewModel = authViewModel,
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                    onLoggedOut = { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
-                )
+                wrapWith3DCurtain {
+                    LuxuryDashboardScreen(
+                        account = activeAccount,
+                        financeViewModel = financeViewModel,
+                        onOpenCurtain = { curtainOpen = true },
+                        onNavigate = navigateWithinApp
+                    )
+                }
+            }
+            composable(Routes.INCOME) {
+                wrapWith3DCurtain {
+                    TransactionsScreen(
+                        flowType = "INCOME",
+                        financeViewModel = financeViewModel,
+                        onOpenCurtain = { curtainOpen = true },
+                        onNavigateToWallets = { navigateWithinApp(Routes.WALLETS) },
+                        onNavigateToRates = { navigateWithinApp(Routes.RATES) }
+                    )
+                }
+            }
+            composable(Routes.EXPENSES) {
+                wrapWith3DCurtain {
+                    TransactionsScreen(
+                        flowType = "EXPENSE",
+                        financeViewModel = financeViewModel,
+                        onOpenCurtain = { curtainOpen = true },
+                        onNavigateToWallets = { navigateWithinApp(Routes.WALLETS) },
+                        onNavigateToRates = { navigateWithinApp(Routes.RATES) }
+                    )
+                }
+            }
+            composable(Routes.WALLETS) {
+                wrapWith3DCurtain {
+                    WalletsScreen(
+                        financeViewModel = financeViewModel,
+                        onOpenCurtain = { curtainOpen = true }
+                    )
+                }
+            }
+            composable(Routes.RATES) {
+                wrapWith3DCurtain {
+                    ExchangeRatesAndCategoriesScreen(
+                        financeViewModel = financeViewModel,
+                        onOpenCurtain = { curtainOpen = true }
+                    )
+                }
             }
             composable(Routes.SETTINGS) {
-                AccountSettingsScreen(
-                    viewModel = authViewModel,
-                    onBack = { navController.popBackStack() },
-                    onLoggedOut = { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
-                )
+                wrapWith3DCurtain {
+                    AccountSettingsScreen(
+                        viewModel = authViewModel,
+                        onBack = { navController.popBackStack() },
+                        onLoggedOut = { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
+                    )
+                }
             }
         }
 
@@ -109,7 +196,10 @@ fun MahnMonyNavGraph(authViewModel: AuthViewModel = hiltViewModel()) {
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (authState.errorMessage != null) Text(authState.errorMessage!!, color = palette.expenseRed)
-                        GoldLuxuryButton("فتح القفل", onClick = { authViewModel.unlockWithPassword(unlockPass); unlockPass = "" })
+                        GoldLuxuryButton(
+                            text = "فتح القفل",
+                            onClick = { authViewModel.unlockWithPassword(unlockPass); unlockPass = "" }
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
                         OutlinedButton(
                             onClick = { authViewModel.logout { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } } },
